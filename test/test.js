@@ -15,6 +15,29 @@ assert.deepEqual(s.map((t) => t.artist), ['Adele Adkins', '邓丽君', 'Bob Dyla
 const al = N.sortTracks([{ album: 'B', no: 2, title: 'x' }, { album: 'B', no: 1, title: 'y' }, { album: 'A', no: 9, title: 'z' }], 'album');
 assert.deepEqual(al.map((t) => t.title), ['z', 'y', 'x']);
 
+// 合唱歌手不被当成“姓, 名”倒置；西文仍然倒置
+assert.equal(N.surname('周杰伦, 费玉清'), '周');
+assert.equal(N.firstArtist('周杰伦/方文山'), '周杰伦');
+
+// 文件名解析：曲目序号不再被当成歌手
+assert.deepEqual(N.parseFileName('01 - 七里香'), { artist: '', title: '七里香', no: 1 });
+assert.deepEqual(N.parseFileName('02. 稻香'), { artist: '', title: '稻香', no: 2 });
+assert.deepEqual(N.parseFileName('邓丽君-月亮代表我的心'), { artist: '邓丽君', title: '月亮代表我的心', no: 0 });
+assert.deepEqual(N.parseFileName('03 - Adele - Hello'), { artist: 'Adele', title: 'Hello', no: 3 });
+assert.deepEqual(N.parseFileName('Jay-Z - 99 Problems'), { artist: 'Jay-Z', title: '99 Problems', no: 0 });
+assert.equal(N.parseFileName('录音 2023-05-01').title, '录音 2023-05-01');
+assert.equal(N.parseFileName('2046').title, '2046');
+
+// 分组：按姓氏用字母分组，未知歌手放最后；按歌手时大小写 / The / 合唱归到同一组
+const mix = [{ artist: '', title: 'x' }, { artist: '周杰伦', title: '晴天' }, { artist: 'The Beatles', title: 'Something' }, { artist: 'beatles', title: 'Hey Jude' }, { artist: '周杰伦, 费玉清', title: '千里之外' }];
+const bySur = N.sortTracks(mix, 'surname');
+assert.equal(bySur[bySur.length - 1].artist, '');
+assert.deepEqual(bySur.map((t) => N.groupOf(t, 'surname')), ['B', 'B', 'Z', 'Z', '未知歌手']);
+const byName = N.sortTracks(mix, 'name');
+assert.equal(new Set(byName.map((t) => N.groupKey(t, 'name'))).size, 3); // beatles / 周杰伦 / 未知
+assert.deepEqual(N.sortTracks(mix, 'added'), mix);                       // 歌单保持添加顺序
+assert.equal(N.sortTracks([{ title: '' }, { title: 'b' }, { title: 'a' }], 'title')[2].title, '');
+
 // 重名只留最好的
 const d = N.dedupe([{ id: 1, artist: 'A', title: 'Song', kbps: 64 }, { id: 2, artist: 'a', title: '01 - song', kbps: 320 }, { id: 3, artist: 'B', title: 'Song', kbps: 128 }]);
 assert.deepEqual(d.map((t) => t.id), [2, 3]);

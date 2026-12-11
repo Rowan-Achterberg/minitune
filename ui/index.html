@@ -25,20 +25,17 @@
     <button data-tab="pl">歌单</button>
     <button data-tab="search">搜索</button>
     <span class="grow"></span>
-    <select id="sort" title="排序">
-      <option value="surname">按姓氏</option>
-      <option value="name">按姓名</option>
-      <option value="album">按专辑</option>
-      <option value="title">按歌名</option>
-    </select>
+    <select id="sort" title="排序方式"></select>
   </nav>
   <div id="bar">
     <div class="search"><span class="ic" id="icSearch"></span><input id="q" spellcheck="false" placeholder="歌名、歌手、专辑或拼音首字母"></div>
     <button id="bAuto" class="chip" title="持续在后台搜索新的免费歌曲">持续搜索</button>
-    <button id="bAdd" class="chip">添加文件夹</button>
+    <button id="bAdd" class="chip" title="添加一个放歌的文件夹，里面的歌会自动出现">添加文件夹</button>
+    <button id="bAddF" class="chip" title="选择几首歌曲文件（也可以直接把文件拖进窗口）">添加歌曲</button>
     <span id="hint"></span>
   </div>
   <div id="pls"></div>
+  <div id="selbar" hidden></div>
   <div id="status"></div>
   <div id="list"></div>
 </main>
@@ -66,6 +63,7 @@
 <div id="sheet" hidden></div>
 <div id="dialog" hidden></div>
 <div id="toast" hidden></div>
+<div id="drop" hidden></div>
 
 <script src="../lib/names.js"></script>
 <script src="app.js"></script>

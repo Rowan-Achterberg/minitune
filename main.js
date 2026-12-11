@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 const archive = require('./lib/archive');
 const { GitHub } = require('./lib/github');
 const { Crawler } = require('./lib/crawler');
+const Names = require('./lib/names');
 
 if (process.env.MT_USERDATA) app.setPath('userData', process.env.MT_USERDATA);
 
@@ -73,16 +74,15 @@ let tagCache = null;
 async function readTrack(p) {
   let st;
   try { st = await fsp.stat(p); } catch { return null; }
-  const sig = st.size + ':' + Math.round(st.mtimeMs);
+  const sig = 'v2:' + st.size + ':' + Math.round(st.mtimeMs); // v2：文件名解析规则变了，旧缓存作废
   const hit = tagCache[p];
   if (hit && hit.sig === sig) return hit.t;
-  const base = path.basename(p).replace(AUDIO, '');
-  const m = /^(.+?)\s+-\s+(.+)$/.exec(base); // "歌手 - 歌名"
+  const f = Names.parseFileName(path.basename(p).replace(AUDIO, '')); // "01 - 歌手 - 歌名" 等
   const t = {
     id: 'local:' + crypto.createHash('sha1').update(p).digest('hex').slice(0, 16),
     src: 'local', path: p,
-    title: m ? m[2] : base, artist: m ? m[1] : '', album: path.basename(path.dirname(p)),
-    no: 0, dur: 0, kbps: 0,
+    title: f.title, artist: f.artist, album: path.basename(path.dirname(p)),
+    no: f.no, dur: 0, kbps: 0,
   };
   try {
     const mm = require('music-metadata');
@@ -91,7 +91,7 @@ async function readTrack(p) {
     if (c.title) t.title = c.title;
     if (c.artist || c.albumartist) t.artist = c.artist || c.albumartist;
     if (c.album) t.album = c.album;
-    t.no = c.track?.no || 0;
+    t.no = c.track?.no || t.no;
     t.genre = (c.genre || []).join(' ').slice(0, 80);
     t.year = c.year || 0;
     t.dur = Math.round(f.duration || 0);
@@ -100,10 +100,22 @@ async function readTrack(p) {
   tagCache[p] = { sig, t };
   return t;
 }
-async function scan(folders) {
+// 拖进来或单独选的文件/文件夹：展开成音频文件列表
+async function expand(paths) {
+  const out = [];
+  for (const p of paths || []) {
+    let st;
+    try { st = await fsp.stat(p); } catch { continue; }
+    if (st.isDirectory()) await walk(p, out);
+    else if (AUDIO.test(p)) out.push(p);
+  }
+  return out;
+}
+async function scan(folders, extra = []) {
   if (!tagCache) tagCache = await readJson(file('tags.json'), {});
   const files = [];
   for (const d of folders) await walk(d, files);
+  files.push(...await expand(extra));
   const tracks = [];
   for (const p of [...new Set(files)]) { const t = await readTrack(p); if (t) tracks.push(t); }
   const keep = {};
@@ -111,6 +123,15 @@ async function scan(folders) {
   tagCache = keep;
   writeJson(file('tags.json'), tagCache).catch(() => {});
   return tracks;
+}
+async function readPaths(paths) {
+  if (!tagCache) tagCache = await readJson(file('tags.json'), {});
+  const tracks = [];
+  for (const p of [...new Set(await expand(paths))]) { const t = await readTrack(p); if (t) tracks.push(t); }
+  writeJson(file('tags.json'), tagCache).catch(() => {});
+  const dirs = [];
+  for (const p of paths || []) { try { if ((await fsp.stat(p)).isDirectory()) dirs.push(p); } catch { /* 已不存在 */ } }
+  return { tracks, dirs };
 }
 
 // ───────── 下载 / 播放地址 ─────────
@@ -180,6 +201,8 @@ function createWindow(saved) {
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => { if (!quitting && tray) { e.preventDefault(); win.hide(); } });
+  // 文件拖到窗口上时不要让页面跳走（由界面自己处理拖入）
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 
   if (process.env.MT_SHOT) { // 开发用：启动后截图并退出
@@ -253,7 +276,16 @@ h('local:pick', async () => {
   const r = await dialog.showOpenDialog(win, { title: '选择音乐文件夹', properties: ['openDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
-h('local:scan', (folders) => scan(folders));
+h('local:pickFiles', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择歌曲', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: '音频文件', extensions: ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wav'] }],
+  });
+  return r.canceled ? [] : r.filePaths;
+});
+h('local:scan', (folders, files) => scan(folders, files));
+h('local:read', (paths) => readPaths(paths));
+h('sys:showItem', (p) => { if (typeof p === 'string' && AUDIO.test(p)) shell.showItemInFolder(p); });
 
 const crawler = new Crawler({
   fetch: xfetch,

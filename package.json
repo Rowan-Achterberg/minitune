@@ -1,6 +1,6 @@
 {
   "name": "minitune",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "MiniTune 小窗口 MP3 播放器：本地音乐 + 免费在线音乐，歌单与歌曲地址经 GitHub 多机同步",
   "main": "main.js",
   "author": "MiniTune",

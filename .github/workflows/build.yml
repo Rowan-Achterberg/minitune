@@ -22,7 +22,11 @@ jobs:
       - run: npm run dist:arm64
       - id: ver
         shell: bash
-        run: echo "v=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(node -p "require('./package.json').version")
+          # 在其他分支上手动运行：发布为测试版（预发布），不占用正式版本号
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then v="$v-test.$GITHUB_RUN_NUMBER"; fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: MiniTune-Windows
@@ -31,4 +35,6 @@ jobs:
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: MiniTune ${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref != 'refs/heads/main' }}
           files: dist/*.exe

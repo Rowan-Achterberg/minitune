@@ -45,12 +45,14 @@ const COLORS = ['#0078D4', '#8764B8', '#038387', '#CA5010', '#C239B3', '#498205'
 let S = {
   folders: [], local: [], online: [],
   playlists: [{ id: 'fav', name: '我喜欢', createdAt: 0, updatedAt: 0, tracks: [] }],
+  fix: {}, mb: {}, // 联网整理：fix = 用户确认过的修正（按文件路径），mb = 已经查过的时间
   files: [], // 单独拖进来 / 选进来的歌曲文件（不在已添加的文件夹里）
   deleted: {}, onlineDeleted: {}, keywords: [], kwUpdatedAt: 0, sites: [],
   dead: {}, chk: {}, fail: {},
-  set: { sort: 'surname', plSort: 'added', loop: 'all', vol: 80, auto: true, tab: 'local', pin: false, trayHint: false },
+  set: { sort: 'surname', plSort: 'added', arSort: 'title', alSort: 'album', lview: 'songs', loop: 'all', vol: 80, auto: true, tab: 'local', pin: false, trayHint: false },
 };
 let tab = 'local', plOpen = null, query = '', view = [], limit = 300;
+let coll = null; // 打开的歌手 / 专辑：{ type: 'artist' | 'album', key, name }
 const sel = new Set(); let selAnchor = -1; // 多选（Ctrl / Shift + 点击）
 let queue = [], qi = -1, cur = null, errStreak = 0;
 let info = {}, syncCfg = { hasToken: false }, crawlText = '';
@@ -62,7 +64,55 @@ let localByPath = new Map(), localByKey = new Map(), onlineById = new Map(), poo
 const catCache = new WeakMap();
 const cats = (t) => { let c = catCache.get(t); if (!c) { c = Names.categories(t); catCache.set(t, c); } return c; };
 const pyCache = new WeakMap();
-const py = (t) => { let c = pyCache.get(t); if (!c) { c = [Names.initials(t.title), Names.initials(t.artist)]; pyCache.set(t, c); } return c; };
+const py = (t) => { let c = pyCache.get(t); if (!c) { c = [Names.abbr(t.title), Names.abbr(t.artist)]; pyCache.set(t, c); } return c; };
+
+// ───────── 歌手 / 专辑集合 ─────────
+const aKey = (a) => Names.norm(String(a || '').replace(/^the\s+/i, ''));
+const alKey = (t) => Names.norm(t.album);
+const nice = (a) => (/^[a-z]/.test(a) ? a[0].toUpperCase() + a.slice(1) : a);
+function collections(list, type) {
+  const m = new Map();
+  for (const t of Names.dedupe(list)) {
+    const names = type === 'artist' ? Names.artists(t.artist) : t.album ? [t.album] : [];
+    for (const name of names) {
+      const k = type === 'artist' ? aKey(name) : alKey(t);
+      if (!k) continue;
+      let c = m.get(k);
+      if (!c) m.set(k, (c = { type, key: k, name: nice(name), n: 0, sub: new Map() }));
+      c.n++;
+      const sub = type === 'artist' ? t.album : Names.firstArtist(t.artist);
+      if (sub) c.sub.set(Names.norm(sub), sub);
+    }
+  }
+  return [...m.values()].sort((a, b) => Names.cmp(a.name, b.name));
+}
+function collTracks(c) {
+  if (c.type === 'artist') return pool.filter((t) => Names.artists(t.artist).some((a) => aKey(a) === c.key));
+  return pool.filter((t) => alKey(t) === c.key);
+}
+function collRow(c) {
+  const sub = c.type === 'artist'
+    ? (c.sub.size ? `${c.sub.size} 张专辑` : '')
+    : [...c.sub.values()].slice(0, 2).join('、') + (c.sub.size > 2 ? ' 等' : '');
+  return `<div class="row coll" data-coll="${c.type}" data-key="${esc(c.key)}" data-name="${esc(c.name)}">` +
+    `<div class="av${c.type === 'album' ? ' sq' : ''}">${esc([...c.name][0] || '♪')}</div>` +
+    `<div class="t"><div class="t1">${esc(c.name)}</div><div class="t2">${esc(sub || (c.type === 'artist' ? '歌手' : '专辑'))}</div></div>` +
+    `<span class="q">${c.n} 首</span><span class="chev">›</span></div>`;
+}
+function collListHtml(cs) {
+  let h = '', g = null;
+  for (const c of cs.slice(0, limit)) {
+    const gl = Names.groupOf({ title: c.name }, 'title');
+    if (gl !== g) { g = gl; h += `<div class="group">${esc(g)}</div>`; }
+    h += collRow(c);
+  }
+  return h;
+}
+function openColl(type, key, name) { coll = { type, key, name }; limit = 300; sel.clear(); render(); $('#list').scrollTop = 0; }
+function matchQ(name, q, qp, latin) {
+  const n = name.toLowerCase();
+  return n.includes(q) || (latin && qp && Names.abbr(name).startsWith(qp));
+}
 
 function reindex() {
   localByPath = new Map(S.local.map((t) => [t.path, t]));
@@ -105,15 +155,16 @@ function searchResults() {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const qp = Names.initials(q);
+  const latin = !/[^\x00-\x7f]/.test(q); // 拼音首字母只在输入字母时使用（输入汉字就按字面匹配）
   const hits = [];
   for (const t of pool) {
     const title = (t.title || '').toLowerCase(), artist = (t.artist || '').toLowerCase();
     const [pt, pa] = py(t);
     let score = -1;
-    if (title.startsWith(q) || (qp && pt.startsWith(qp))) score = 0;
-    else if (artist.startsWith(q) || (qp && pa.startsWith(qp))) score = 1;
+    if (title.startsWith(q) || (latin && qp && pt.startsWith(qp))) score = 0;
+    else if (artist.startsWith(q) || (latin && qp && pa.startsWith(qp))) score = 1;
     else if (title.includes(q) || artist.includes(q) || (t.album || '').toLowerCase().includes(q)) score = 2;
-    else if (qp.length > 1 && (pt.includes(qp) || pa.includes(qp))) score = 3;
+    else if (latin && qp.length > 1 && (pt.includes(qp) || pa.includes(qp))) score = 3;
     if (score >= 0) hits.push([score, t]);
   }
   hits.sort((a, b) => a[0] - b[0] || Names.cmp(a[1].title, b[1].title));
@@ -121,8 +172,11 @@ function searchResults() {
 }
 
 const userPl = () => tab === 'pl' && plOpen && plOpen[0] !== '@';
-const sortMode = () => (userPl() ? S.set.plSort : S.set.sort === 'added' ? 'surname' : S.set.sort);
+const sortMode = () => (coll ? (coll.type === 'artist' ? S.set.arSort : S.set.alSort) : userPl() ? S.set.plSort : S.set.sort === 'added' ? 'surname' : S.set.sort);
+const collMode = () => !coll && tab === 'local' && S.set.lview !== 'songs';
 function computeView() {
+  if (coll) return Names.sortTracks(Names.dedupe(collTracks(coll)), sortMode());
+  if (collMode()) return [];
   if (tab === 'search') return searchResults();
   let list = tab === 'local' ? S.local : tab === 'online' ? S.online : plOpen ? tracksOf(plOpen) : [];
   return Names.sortTracks(Names.dedupe(list), sortMode());
@@ -186,14 +240,19 @@ function render() {
   $('#bAuto').hidden = tab !== 'online';
   $('#bAuto').classList.toggle('on', !!S.set.auto);
   $('#bAdd').hidden = tab !== 'local';
-  $('#bAddF').hidden = tab !== 'local';
-  $('#bar').hidden = tab === 'pl';
+  $('#lview').hidden = tab !== 'local';
+  document.querySelectorAll('#lview button').forEach((b) => b.classList.toggle('on', b.dataset.lv === S.set.lview));
+  $('#bar').hidden = tab === 'pl' || !!coll;
   $('#hint').hidden = tab === 'search';
-  $('#sort').hidden = tab === 'search' || (tab === 'pl' && !plOpen);
+  $('#sort').hidden = !coll && (tab === 'search' || (tab === 'pl' && !plOpen) || collMode());
   fillSort();
 
   const head = $('#pls');
-  if (tab === 'pl' && plOpen) {
+  if (coll) {
+    head.innerHTML = `<button class="act" data-h="back" title="返回">${IC.back}</button>` +
+      `<div class="name">${esc(coll.name)}<span class="count" id="plCount"></span></div>` +
+      `<button class="chip on" data-h="playall">播放全部</button>`;
+  } else if (tab === 'pl' && plOpen) {
     const p = pl(plOpen), a = AUTO.find((x) => x.id === plOpen);
     head.innerHTML = `<button class="act" data-h="back" title="返回">${IC.back}</button>` +
       `<div class="name">${esc(p ? p.name : a.name)}<span class="count" id="plCount"></span></div>` +
@@ -205,19 +264,40 @@ function render() {
   const list = $('#list');
   if (tab === 'pl' && !plOpen) { view = []; sel.clear(); renderSel(); list.innerHTML = gridHtml(); $('#hint').textContent = ''; return; }
 
+  if (collMode()) {
+    view = []; sel.clear(); renderSel();
+    const cs = collections(S.local, S.set.lview);
+    list.innerHTML = cs.length ? collListHtml(cs) : emptyHtml();
+    $('#hint').textContent = `${cs.length} ${S.set.lview === 'artist' ? '位歌手' : '张专辑'}`;
+    return;
+  }
+
   view = computeView();
   const ids = new Set(view.map((t) => t.id));
   for (const id of sel) if (!ids.has(id)) sel.delete(id);
   const mode = tab === 'search' ? '' : sortMode();
   let html = '', g = null;
+  if (tab === 'search' && !coll && query.trim()) { // 先列出匹配的歌手、专辑，点开看全部歌曲
+    const q = query.trim().toLowerCase(), qp = Names.initials(q), latin = !/[^\x00-\x7f]/.test(q);
+    const ar = collections(pool, 'artist').filter((c) => matchQ(c.name, q, qp, latin)).sort((a, b) => b.n - a.n).slice(0, 5);
+    const al = collections(pool, 'album').filter((c) => matchQ(c.name, q, qp, latin)).sort((a, b) => b.n - a.n).slice(0, 3);
+    if (ar.length) html += '<div class="group">歌手</div>' + ar.map(collRow).join('');
+    if (al.length) html += '<div class="group">专辑</div>' + al.map(collRow).join('');
+    if ((ar.length || al.length) && view.length) html += '<div class="group">歌曲</div>';
+  }
   const n = Math.min(view.length, limit);
   for (let i = 0; i < n; i++) {
     const t = view[i];
     const gk = mode ? Names.groupKey(t, mode) : '';
-    if (gk && gk !== g) { g = gk; html += `<div class="group">${esc(Names.groupOf(t, mode))}</div>`; }
+    if (gk && gk !== g) {
+      g = gk;
+      const link = !coll && (mode === 'name' || mode === 'album') && gk !== '~'; // 歌手 / 专辑标题可以点开
+      html += link ? `<div class="group link" data-coll="${mode === 'name' ? 'artist' : 'album'}" data-key="${esc(mode === 'name' ? aKey(Names.artistKey(t.artist)) : alKey(t))}" data-name="${esc(Names.groupOf(t, mode))}">${esc(Names.groupOf(t, mode))} ›</div>`
+        : `<div class="group">${esc(Names.groupOf(t, mode))}</div>`;
+    }
     html += rowHtml(t, i);
   }
-  if (!view.length) html = emptyHtml();
+  if (!view.length && !html) html = emptyHtml();
   if (tab === 'search' && query.trim()) html += `<button class="btn webgo" data-web="1">到网上搜索 “${esc(query.trim())}”</button>`;
   list.innerHTML = html;
 
@@ -502,6 +582,11 @@ function sheetHtml(note = '') {
   <div class="card">${folders || '<p>还没有添加文件夹</p>'}
     <div class="line"><button class="btn" data-s="addf">添加文件夹</button><button class="btn" data-s="rescan">重新扫描</button></div>
   </div>
+  <h3>歌曲信息</h3>
+  <div class="card">
+    <p>很多下载来的歌，歌名、歌手写得乱七八糟。可以联网到 MusicBrainz 公开音乐库查正确的歌名、歌手和专辑，先列出来让你确认。</p>
+    <div class="line"><button class="btn" data-s="fixOnline">联网整理歌曲信息</button><span class="grow"></span>${Object.keys(S.fix).length ? `已修正 ${Object.keys(S.fix).length} 首&nbsp;<a data-s="unfix">全部还原</a>` : ''}</div>
+  </div>
   <h3>持续搜索</h3>
   <div class="card">
     <p>后台爬虫会按下面的关键词在免费音乐库里逐层深入寻找，只记录能播放的地址，不会自动下载。没有关键词时按热门分类寻找。</p>
@@ -523,13 +608,76 @@ function sheetHtml(note = '') {
 function openSheet(note) { const s = $('#sheet'); s.innerHTML = sheetHtml(note); s.hidden = false; }
 async function rescan() {
   $('#hint').textContent = '正在扫描…';
-  try { S.local = await api.scan(S.folders, S.files); } catch (e) { toast('扫描失败：' + e.message); }
+  try { S.local = applyFix(await api.scan(S.folders, S.files)); } catch (e) { toast('扫描失败：' + e.message); }
   reindex(); save(); render();
 }
 async function addFolder() {
   const f = await api.pickFolder();
   if (!f || S.folders.includes(f)) return;
   S.folders.push(f); await rescan();
+}
+
+// ───────── 联网整理歌曲信息（MusicBrainz）：先列出建议，确认后才生效；不改动文件本身 ─────────
+const FIELDS = ['title', 'artist', 'album', 'no', 'year'];
+function applyFix(tracks) {
+  for (const t of tracks) { const f = S.fix[t.path]; if (f) for (const k of FIELDS) if (f[k]) t[k] = f[k]; }
+  return tracks;
+}
+let fixing = null; // { stop, done, total, found: [] }
+const suspicious = (t) => !t.artist || /工作室|hifi|音质|音質|未知/i.test(t.artist + t.album) || Names.norm(t.title) === Names.norm(Names.firstArtist(t.artist)) || /^\d+$/.test(t.title);
+async function fixOnline(all) {
+  if (fixing) return toast('正在整理中…');
+  const cand = S.local.filter((t) => !S.fix[t.path] && (all || !S.mb[t.path]))
+    .sort((a, b) => suspicious(b) - suspicious(a)); // 先查明显不对的
+  if (!cand.length) return toast('本地歌曲都已经整理过了', 3000, { label: '全部重新检查', run: () => fixOnline(true) });
+  fixing = { stop: false, done: 0, total: cand.length, found: [] };
+  let errs = 0;
+  for (const t of cand) {
+    if (fixing.stop) break;
+    $('#hint').textContent = `正在联网整理 ${fixing.done}/${fixing.total}，找到 ${fixing.found.length} 处可修正`;
+    try {
+      const f = await api.lookup(slim(t));
+      S.mb[t.path] = Date.now(); errs = 0;
+      if (f) fixing.found.push({ path: t.path, old: { title: t.title, artist: t.artist, album: t.album }, fix: f, on: true });
+    } catch (e) {
+      if (++errs >= 3) { toast('联网整理失败：' + e.message, 4000); break; }
+    }
+    fixing.done++;
+    if (fixing.done === 1) toast('正在联网整理歌曲信息，可以继续听歌', 5000, { label: '停止', run: () => { if (fixing) fixing.stop = true; } });
+  }
+  const found = fixing.found;
+  fixing = null; save(); render();
+  if (!found.length) return toast('没有发现需要修正的信息', 3000);
+  openReview(found);
+}
+function reviewHtml(found) {
+  const line = (o) => `${esc(o.title || '未命名')}<span> · ${esc(o.artist || '未知歌手')}${o.album ? ' · ' + esc(o.album) : ''}</span>`;
+  return `<h2><button class="act" data-r="close" title="返回">${IC.back}</button>&nbsp;整理歌曲信息</h2>
+  <p class="tip">在 MusicBrainz 公开音乐库里找到 ${found.length} 处可以修正的信息。勾选要改的，点“应用”。只改 MiniTune 里显示的信息，不会改动你的文件，以后也可以在设置里全部还原。</p>
+  <div class="line"><a data-r="all">全选</a>&nbsp;&nbsp;<a data-r="none">全不选</a></div>
+  <div class="fixes">${found.map((x, i) => `<label class="fix"><input type="checkbox" data-i="${i}"${x.on ? ' checked' : ''}>
+    <div><div class="old">${line(x.old)}</div><div class="new">${line(x.fix)}</div></div></label>`).join('')}</div>
+  <div class="line sticky"><button class="btn pri" data-r="apply">应用所选</button><button class="btn" data-r="close">取消</button></div>`;
+}
+function openReview(found) {
+  const sh = $('#sheet');
+  sh.innerHTML = reviewHtml(found); sh.hidden = false; sh.scrollTop = 0;
+  sh.onchange = (e) => { const c = e.target.closest('[data-i]'); if (c) found[+c.dataset.i].on = c.checked; };
+  sh.onclick = (e) => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    e.stopPropagation();
+    const a = b.dataset.r;
+    if (a === 'all' || a === 'none') { found.forEach((x) => (x.on = a === 'all')); sh.innerHTML = reviewHtml(found); return; }
+    sh.onclick = sh.onchange = null; sh.hidden = true;
+    if (a !== 'apply') return;
+    const picked = found.filter((x) => x.on);
+    for (const x of picked) {
+      const f = {}; for (const k of FIELDS) if (x.fix[k]) f[k] = x.fix[k];
+      S.fix[x.path] = f;
+    }
+    applyFix(S.local); reindex(); save(); render();
+    toast(`已修正 ${picked.length} 首`, 3000, { label: '撤销', run: () => { picked.forEach((x) => delete S.fix[x.path]); rescan(); } });
+  };
 }
 
 // ───────── 从电脑添加歌曲：拖进来，或用“添加歌曲”选择 ─────────
@@ -541,7 +689,7 @@ async function importPaths(paths, target) {
   $('#hint').textContent = '正在读取…';
   let r;
   try { r = await api.readPaths(paths); } catch (e) { render(); return toast('读取失败：' + e.message); }
-  const { tracks, dirs } = r;
+  const { dirs } = r, tracks = applyFix(r.tracks);
   if (!tracks.length) { render(); return toast('没有找到能播放的音频文件（支持 mp3、m4a、flac、ogg、wav 等）', 4000); }
   // 记住它们，下次启动也能找到：拖进来的文件夹当作音乐文件夹，单个文件单独记下
   for (const d of dirs) if (!S.folders.some((f) => lowPath(f) === lowPath(d) || under(d, f))) S.folders.push(d);
@@ -617,6 +765,8 @@ $('#sheet').addEventListener('click', async (e) => {
   if (a === 'rms') { S.sites.splice(i, 1); save(); crawlApply(); }
   if (a === 'adds') { const v = $('#sSite').value.trim(); if (/^https?:\/\/\S+\.\S+/.test(v) && !S.sites.includes(v)) { S.sites.push(v); save(); crawlApply(); } else if (v) return toast('请输入完整网址'); }
   if (a === 'openDir') return api.showMusicDir();
+  if (a === 'fixOnline') { $('#sheet').hidden = true; return fixOnline(); }
+  if (a === 'unfix') { S.fix = {}; S.mb = {}; await rescan(); toast('已还原为文件里的信息'); }
   if (a === 'newToken') return api.open('https://github.com/settings/personal-access-tokens/new');
   if (a === 'syncNow') { $('#sheet').hidden = true; return syncNow(); }
   if (a === 'logout') { await api.syncClear(); syncCfg = await api.syncGet(); syncBadge('', '未设置同步'); return openSheet('已退出，本机数据保留'); }
@@ -667,6 +817,11 @@ function rowMenu(pt, i) {
     { label: allFav ? '取消喜欢' : '加入“我喜欢”', run: () => { if (allFav) removeFrom('fav', list); else addTo('fav', list); } },
   ];
   if (userPl()) items.push({ label: '从这个歌单移出', run: () => removeFrom(plOpen, list) });
+  if (one) {
+    const go = Names.artists(t.artist).slice(0, 3).map((a) => ({ label: `查看歌手：${a}`, run: () => openColl('artist', aKey(a), nice(a)) }));
+    if (t.album) go.push({ label: `查看专辑：${t.album}`, run: () => openColl('album', alKey(t), t.album) });
+    if (go.length) items.push('-', ...go);
+  }
   if (one && t.src === 'local') items.push('-', { label: '在文件夹中显示', run: () => api.showItem(t.path) });
   if (one && t.src !== 'local' && !t.gh) items.push('-', { label: '下载', run: () => download(t) });
   showMenu(pt, items);
@@ -680,7 +835,7 @@ $('#selbar').addEventListener('click', (e) => {
   if (a === 'rm') removeFrom(plOpen, list);
 });
 $('#list').addEventListener('contextmenu', (e) => {
-  const row = e.target.closest('.row'); if (!row) return;
+  const row = e.target.closest('.row'); if (!row || row.dataset.coll) return;
   e.preventDefault();
   rowMenu({ x: e.clientX, y: e.clientY }, +row.dataset.i);
 });
@@ -712,10 +867,11 @@ $('#list').addEventListener('drop', (e) => {
 });
 
 // ───────── 事件 ─────────
-function switchTab(t) { tab = t; S.set.tab = t; limit = 300; sel.clear(); if (t !== 'pl') plOpen = null; save(); render(); $('#list').scrollTop = 0; if (t === 'search') $('#q').focus(); }
+function switchTab(t) { tab = t; S.set.tab = t; limit = 300; sel.clear(); coll = null; if (t !== 'pl') plOpen = null; save(); render(); $('#list').scrollTop = 0; if (t === 'search') $('#q').focus(); }
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) switchTab(b.dataset.tab); });
 $('#sort').addEventListener('change', (e) => {
-  if (userPl()) S.set.plSort = e.target.value; else S.set.sort = e.target.value;
+  if (coll) S.set[coll.type === 'artist' ? 'arSort' : 'alSort'] = e.target.value;
+  else if (userPl()) S.set.plSort = e.target.value; else S.set.sort = e.target.value;
   save(); render();
   if (userPl() && e.target.value === 'added') toast('可以拖动歌曲调整顺序', 2000);
 });
@@ -729,8 +885,16 @@ async function webSearch() {
 }
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') webSearch(); });
 $('#bAuto').addEventListener('click', () => { S.set.auto = !S.set.auto; if (!S.set.auto) crawlText = ''; save(); crawlApply(); render(); });
-$('#bAdd').addEventListener('click', addFolder);
-$('#bAddF').addEventListener('click', () => addFiles(null));
+$('#bAdd').addEventListener('click', (e) => showMenu(e.currentTarget, [
+  { label: '添加文件夹…', run: addFolder },
+  { label: '添加歌曲…', run: () => addFiles(null) },
+  '-',
+  { label: '联网整理歌曲信息…', run: () => fixOnline() },
+]));
+$('#lview').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-lv]'); if (!b) return;
+  S.set.lview = b.dataset.lv; limit = 300; save(); render(); $('#list').scrollTop = 0;
+});
 
 $('#list').addEventListener('scroll', (e) => {
   const el = e.target;
@@ -743,6 +907,8 @@ $('#list').addEventListener('click', async (e) => {
     if (tl.dataset.pl === '+') return newPlaylist();
     plOpen = tl.dataset.pl; limit = 300; sel.clear(); render(); $('#list').scrollTop = 0; return;
   }
+  const co = e.target.closest('[data-coll]');
+  if (co) return openColl(co.dataset.coll, co.dataset.key, co.dataset.name);
   const row = e.target.closest('.row'); if (!row) return;
   const i = +row.dataset.i, t = view[i];
   const act = e.target.closest('[data-a]');
@@ -771,7 +937,7 @@ $('#list').addEventListener('click', async (e) => {
 $('#pls').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-h]'); if (!b) return;
   const a = b.dataset.h, p = pl(plOpen);
-  if (a === 'back') { plOpen = null; sel.clear(); render(); }
+  if (a === 'back') { if (coll) coll = null; else plOpen = null; sel.clear(); render(); }
   if (a === 'addfiles') addFiles({ id: p.id });
   if (a === 'playall' && view.length) { queue = view.slice(); errStreak = 0; playAt(S.set.loop === 'shuffle' ? Math.floor(Math.random() * queue.length) : 0); }
   if (a === 'rename') { const n = await ask('重命名歌单', p.name); if (n) { p.name = n; touch(p); render(); } }

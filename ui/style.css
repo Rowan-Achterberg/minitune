@@ -219,3 +219,29 @@ body.mini #player::after { content: ""; position: absolute; left: 0; bottom: 0; 
 
 #toast .lnk { color: var(--accent); font-weight: 600; margin-left: 8px; padding: 0 2px; }
 #toast .lnk:hover { text-decoration: underline; }
+
+/* 本地：歌曲 / 歌手 / 专辑 切换 */
+.seg { display: flex; height: 28px; border: 1px solid var(--stroke); border-bottom-color: var(--stroke2); border-radius: 4px; background: var(--ctl); overflow: hidden; flex: none; }
+.seg button { padding: 0 9px; font-size: 12px; color: var(--text2); }
+.seg button + button { border-left: 1px solid var(--stroke); }
+.seg button:hover { background: var(--hover); }
+.seg button.on { background: var(--accent); color: var(--on-accent); }
+
+/* 歌手 / 专辑 行 */
+.row.coll .av { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 13px; font-weight: 600; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.row.coll .av.sq { border-radius: 4px; }
+.row.coll .chev { flex: none; color: var(--text3); font-size: 16px; width: 14px; text-align: center; }
+.row.coll:hover .q { display: block; }
+.group.link { cursor: pointer; }
+.group.link:hover { text-decoration: underline; }
+
+/* 整理歌曲信息 */
+#sheet .tip { font-size: 12px; color: var(--text2); line-height: 1.6; margin-bottom: 6px; }
+.fixes { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+.fix { display: flex; gap: 8px; align-items: flex-start; background: var(--card); border: 1px solid var(--stroke); border-radius: 4px; padding: 8px 10px; font-size: 12px; }
+.fix input { margin-top: 3px; }
+.fix .old { color: var(--text3); text-decoration: line-through; }
+.fix .new { color: var(--text); font-weight: 600; }
+.fix span { font-weight: 400; color: var(--text2); }
+.fix .old span { color: var(--text3); }
+#sheet .line.sticky { position: sticky; bottom: -16px; background: var(--bg); padding: 8px 0; }

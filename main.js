@@ -9,6 +9,7 @@ const archive = require('./lib/archive');
 const { GitHub } = require('./lib/github');
 const { Crawler } = require('./lib/crawler');
 const Names = require('./lib/names');
+const meta = require('./lib/meta');
 
 if (process.env.MT_USERDATA) app.setPath('userData', process.env.MT_USERDATA);
 
@@ -74,23 +75,24 @@ let tagCache = null;
 async function readTrack(p) {
   let st;
   try { st = await fsp.stat(p); } catch { return null; }
-  const sig = 'v2:' + st.size + ':' + Math.round(st.mtimeMs); // v2：文件名解析规则变了，旧缓存作废
+  const sig = 'v3:' + st.size + ':' + Math.round(st.mtimeMs); // v3：文件名解析 / 标签纠错规则变了，旧缓存作废
   const hit = tagCache[p];
   if (hit && hit.sig === sig) return hit.t;
-  const f = Names.parseFileName(path.basename(p).replace(AUDIO, '')); // "01 - 歌手 - 歌名" 等
+  const fn = Names.parseFileName(path.basename(p).replace(AUDIO, '')); // "01 - 歌手 - 歌名" 等
   const t = {
     id: 'local:' + crypto.createHash('sha1').update(p).digest('hex').slice(0, 16),
     src: 'local', path: p,
-    title: f.title, artist: f.artist, album: path.basename(path.dirname(p)),
-    no: f.no, dur: 0, kbps: 0,
+    title: fn.title, artist: fn.artist, album: '', // 没有专辑标签就留空，不再把文件夹名当专辑
+    no: fn.no, dur: 0, kbps: 0,
   };
   try {
     const mm = require('music-metadata');
     const meta = await mm.parseFile(p, { duration: false, skipCovers: true });
     const c = meta.common, f = meta.format;
-    if (c.title) t.title = c.title;
-    if (c.artist || c.albumartist) t.artist = c.artist || c.albumartist;
-    if (c.album) t.album = c.album;
+    const fixed = Names.fixTags({ title: c.title || '', artist: c.artist || c.albumartist || '', album: c.album || '' }, fn);
+    if (fixed.title) t.title = fixed.title;
+    t.artist = fixed.artist || fn.artist;
+    t.album = fixed.album || '';
     t.no = c.track?.no || t.no;
     t.genre = (c.genre || []).join(' ').slice(0, 80);
     t.year = c.year || 0;
@@ -297,6 +299,7 @@ h('crawl:set', (cfg) => crawler.configure(cfg));
 h('crawl:boost', (kw) => crawler.boost(kw));
 h('online:verify', (urls) => archive.verifyAll(xfetch, urls));
 
+h('meta:lookup', (t) => meta.lookup(xfetch, t));
 h('media:resolve', resolveMedia);
 h('media:download', download);
 

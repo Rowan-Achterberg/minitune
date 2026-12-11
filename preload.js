@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   // 从文件管理器拖进来的文件 → 本机路径（Electron 32 起 File.path 已取消）
   pathOf: (f) => { try { return webUtils.getPathForFile(f) || ''; } catch { return ''; } },
   crawlSet: call('crawl:set'), crawlBoost: call('crawl:boost'), verify: call('online:verify'),
-  resolve: call('media:resolve'), download: call('media:download'),
+  lookup: call('meta:lookup'), resolve: call('media:resolve'), download: call('media:download'),
   syncGet: call('sync:get'), syncSet: call('sync:set'), syncClear: call('sync:clear'), syncRun: call('sync:run'),
   onCmd: (fn) => ipcRenderer.on('cmd', (_e, c) => fn(c)),
 });
